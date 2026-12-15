@@ -250,6 +250,15 @@ class Bot:
             result = self.db.toggle_flag(gen_id, user.id, flag)
             if result is not None:
                 self.bot.answer_callback_query(call.id, "✅" if result else "↩️")
+        elif data.startswith("copy:"):
+            gen = self.db.get_generation(int(data.split(":", 1)[1]))
+            if gen and gen["user_id"] == user.id:
+                self.bot.send_message(chat_id, f"📋 <code>{escape_html(gen['prompt'] or '')}</code>", parse_mode="HTML")
+        elif data.startswith("del:"):
+            gid = int(data.split(":", 1)[1])
+            if self.db.delete_generation(gid, user.id):
+                self.bot.answer_callback_query(call.id, "🗑 حُذف")
+                self.show_list(chat_id, user, lang, "recent")
         elif data.startswith("again:"):
             gen = self.db.get_generation(int(data.split(":", 1)[1]))
             if gen and gen["user_id"] == user.id and gen["kind"] == "image":
@@ -329,7 +338,8 @@ class Bot:
             st.update(step="logo_color", slogan=text[:60])
             kb = types.InlineKeyboardMarkup()
             labels = {"green": "🟢 أخضر", "blue": "🔵 أزرق", "purple": "🟣 بنفسجي",
-                      "orange": "🟠 برتقالي", "dark": "⚫ داكن", "gold": "🟡 ذهبي"}
+                      "orange": "🟠 برتقالي", "dark": "⚫ داكن", "gold": "🟡 ذهبي",
+                      "clear": "⬜ شفاف PNG"}
             buttons = [btn(labels[c], f"logocolor:{c}", "success") for c in COLORS]
             for row in [buttons[i:i + 3] for i in range(0, len(buttons), 3)]:
                 kb.row(*row)
@@ -370,6 +380,8 @@ class Bot:
         kb.row(btn("❤️ مفضلة", f"fav:{gen_id}", "danger"),
                btn("⭐ حفظ", f"save:{gen_id}", "primary"),
                btn(t("again", lang), f"again:{gen_id}", "success"))
+        kb.row(btn("📋 نسخ الوصف", f"copy:{gen_id}", "primary"),
+               btn("🗑 حذف", f"del:{gen_id}", "danger"))
         kb.row(*self.home_row(lang))
         return kb
 

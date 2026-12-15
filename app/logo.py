@@ -18,6 +18,7 @@ COLORS = {
     "orange": ((249, 115, 22), (154, 52, 18)),
     "dark": ((55, 65, 81), (17, 24, 39)),
     "gold": ((245, 197, 66), (146, 64, 14)),
+    "clear": ((0, 0, 0), (0, 0, 0)),
 }
 
 _FONT_PATTERNS = [
@@ -59,23 +60,29 @@ def _fit_font(draw: ImageDraw.ImageDraw, text: str, max_width: int, start: int):
 
 
 def make_logo(name: str, slogan: str = "", color: str = "green", size: int = 1024) -> bytes:
-    top, bottom = COLORS.get(color, COLORS["green"])
-    img = _gradient(size, top, bottom)
+    clear = color == "clear"
+    if clear:
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    else:
+        top, bottom = COLORS.get(color, COLORS["green"])
+        img = _gradient(size, top, bottom).convert("RGBA")
     draw = ImageDraw.Draw(img, "RGBA")
 
     # emblem: ring + star/diamond
     cx, cy, r = size // 2, int(size * 0.34), int(size * 0.17)
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 255, 255, 235), width=max(6, size // 90))
+    ink = (17, 24, 39, 255) if clear else (255, 255, 255, 235)
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=ink, width=max(6, size // 90))
     points = []
     for i in range(10):
         angle = -math.pi / 2 + i * math.pi / 5
         radius = r * 0.62 if i % 2 == 0 else r * 0.28
         points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
-    draw.polygon(points, fill=(255, 255, 255, 240))
+    draw.polygon(points, fill=(17, 24, 39, 255) if clear else (255, 255, 255, 240))
 
     name = (name or "Logo").strip()[:40]
     font = _fit_font(draw, name, int(size * 0.86), int(size * 0.13))
-    draw.text((size // 2, int(size * 0.60)), name, font=font, fill="white", anchor="mm")
+    draw.text((size // 2, int(size * 0.60)), name, font=font,
+              fill=(17, 24, 39, 255) if clear else "white", anchor="mm")
 
     if slogan and slogan.strip() != "-":
         slogan = slogan.strip()[:60]

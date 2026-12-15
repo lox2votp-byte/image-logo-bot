@@ -104,6 +104,11 @@ class DB:
         with self.lock:
             return self.conn.execute("SELECT * FROM generations WHERE id=?", (gen_id,)).fetchone()
 
+    def delete_generation(self, gen_id: int, user_id: int) -> bool:
+        with self.lock, self.conn:
+            cur = self.conn.execute("DELETE FROM generations WHERE id=? AND user_id=?", (gen_id, user_id))
+            return cur.rowcount > 0
+
     def toggle_flag(self, gen_id: int, user_id: int, flag: str) -> bool | None:
         assert flag in ("favorite", "saved")
         with self.lock, self.conn:
