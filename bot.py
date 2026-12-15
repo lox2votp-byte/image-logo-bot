@@ -125,6 +125,7 @@ class Bot:
 
         @bot.callback_query_handler(func=lambda c: True)
         def on_callback(call):
+            log.info("callback from %s: %s", call.from_user.id, (call.data or "")[:40])
             try:
                 self.handle_callback(call)
             except Exception:
@@ -144,6 +145,7 @@ class Bot:
 
         @bot.message_handler(content_types=["text"])
         def on_text(message):
+            log.info("update from %s: %s", message.from_user.id, (message.text or "")[:40])
             try:
                 self.handle_text(message)
             except Exception:
