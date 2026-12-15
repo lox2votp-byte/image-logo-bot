@@ -17,7 +17,13 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        token = os.environ.get("BOT_TOKEN", "").strip()
+        token = (
+            os.environ.get("BOT_TOKEN")
+            or os.environ.get("TELEGRAM_BOT_TOKEN")
+            or os.environ.get("TELEGRAM_TOKEN")
+            or os.environ.get("TOKEN")
+            or ""
+        ).strip()
         owner = os.environ.get("OWNER_ID", "").strip()
         if not token:
             raise RuntimeError("BOT_TOKEN environment variable is not set")
