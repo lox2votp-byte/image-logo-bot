@@ -154,15 +154,10 @@ class Bot:
         lang = detect_lang(getattr(user, "language_code", None))
         self.db.ensure_user(user.id, getattr(user, "username", None), lang)
         lang = self.lang_of(user)
-        if self.db.welcomed(user.id):
-            self.show_main_menu(message.chat.id, user)
-            return
-        kb = types.InlineKeyboardMarkup()
-        kb.row(types.InlineKeyboardButton(t("join_channel", lang), url=CHANNEL_URL))
-        kb.row(btn(t("continue", lang), "welcome:continue", "success"))
-        text = t("welcome", lang) + "\n\n" + POWERED_BY
-        msg = self.bot.send_message(message.chat.id, text, reply_markup=kb, parse_mode="HTML")
-        PANEL[message.chat.id] = msg.message_id
+        self.db.set_welcomed(user.id)
+        # One line, then the menu: no channel gate, no extra text.
+        self.panel(message.chat.id, t("welcome", lang),
+                   self.main_menu_markup(user.id, lang), edit=False)
 
     # -- callbacks -----------------------------------------------------------
     def handle_callback(self, call):

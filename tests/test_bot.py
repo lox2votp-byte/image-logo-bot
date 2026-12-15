@@ -92,21 +92,15 @@ class TestBotFlow(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_welcome_then_bypass_saved(self):
+    def test_start_one_line_then_menu(self):
         self.app.handle_start(fake_message(111))
         sent_text = self.mock_bot.send_message.call_args[0][1]
-        self.assertIn("Powered by", sent_text)
-        self.assertEqual(sent_text.count("Powered by"), 1)
+        self.assertEqual(sent_text, "🎨 أهلاً بك في بوت صنع الصور والشعارات بالذكاء الاصطناعي")
+        self.assertNotIn("Powered by", sent_text)
         markup = self.mock_bot.send_message.call_args[1]["reply_markup"]
         flat = [b for row in markup.keyboard for b in row]
-        self.assertTrue(any(getattr(b, "url", None) == "https://t.me/H_E_D_F" for b in flat))
-        self.assertFalse(self.db.welcomed(111))
-        call = MagicMock()
-        call.from_user = fake_user(111)
-        call.message.chat.id = 111
-        call.data = "welcome:continue"
-        call.id = "1"
-        self.app.handle_callback(call)
+        self.assertFalse(any(getattr(b, "url", None) for b in flat))
+        self.assertTrue(any(getattr(b, "callback_data", None) == "menu:image" for b in flat))
         self.assertTrue(self.db.welcomed(111))
 
     def test_owner_check(self):

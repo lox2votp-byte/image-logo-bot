@@ -3,10 +3,8 @@ from __future__ import annotations
 
 STRINGS = {
     "welcome": {
-        "ar": "🎨 <b>أهلاً بك في بوت صنع الصور والشعارات بالذكاء الاصطناعي</b>\n\n"
-              "انضم إلى قناتنا لمتابعة الجديد، ثم اضغط متابعة لفتح القائمة الرئيسية.",
-        "en": "🎨 <b>Welcome to the AI Image &amp; Logo Maker bot</b>\n\n"
-              "Join our channel for updates, then press Continue to open the main menu.",
+        "ar": "🎨 أهلاً بك في بوت صنع الصور والشعارات بالذكاء الاصطناعي",
+        "en": "🎨 Welcome to the AI Image & Logo Maker bot",
     },
     "join_channel": {"ar": "📢 الانضمام للقناة", "en": "📢 Join channel"},
     "continue": {"ar": "✅ متابعة", "en": "✅ Continue"},
