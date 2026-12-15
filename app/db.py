@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS custom_emojis(
   user_id INTEGER, code INTEGER, emoji_id TEXT, PRIMARY KEY(user_id, code));
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS design_text(user_id INTEGER PRIMARY KEY, text TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS points(
+  user_id INTEGER PRIMARY KEY, points INTEGER DEFAULT 0, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS spins(
+  user_id INTEGER, day TEXT, reward INTEGER, at INTEGER, PRIMARY KEY(user_id, day));
+CREATE TABLE IF NOT EXISTS bans(
+  user_id INTEGER PRIMARY KEY, reason TEXT, at INTEGER);
+CREATE TABLE IF NOT EXISTS texts(
+  key TEXT PRIMARY KEY, value TEXT);
 """
 
 
@@ -203,3 +211,89 @@ class DB:
         for old in files[:-keep]:
             os.remove(os.path.join(backup_dir, old))
         return dest
+
+    # panel data ---------------------------------------------------------
+    def add_point(self, user_id: int, n: int = 1) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO points(user_id,points,updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET points=points+excluded.points, updated_at=excluded.updated_at",
+                (user_id, n, int(time.time())))
+
+    def points_of(self, user_id: int) -> int:
+        with self.lock:
+            row = self.conn.execute("SELECT points FROM points WHERE user_id=?", (user_id,)).fetchone()
+        return int(row["points"]) if row else 0
+
+    def top_points(self, days: int = 0, limit: int = 10):
+        sql = ("SELECT p.user_id, p.points, u.username FROM points p "
+               "LEFT JOIN users u ON u.user_id=p.user_id")
+        args = ()
+        if days:
+            sql += " WHERE p.updated_at>=?"
+            args = (int(time.time()) - days * 86400,)
+        sql += " ORDER BY p.points DESC LIMIT ?"
+        with self.lock:
+            return self.conn.execute(sql, args + (limit,)).fetchall()
+
+    def spin_today(self, user_id: int):
+        day = date.today().isoformat()
+        with self.lock:
+            return self.conn.execute("SELECT reward FROM spins WHERE user_id=? AND day=?",
+                                     (user_id, day)).fetchone()
+
+    def add_spin(self, user_id: int, reward: int) -> None:
+        day = date.today().isoformat()
+        with self.lock, self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO spins(user_id,day,reward,at) VALUES(?,?,?,?)",
+                              (user_id, day, reward, int(time.time())))
+
+    def ban(self, user_id: int, reason: str = "") -> None:
+        with self.lock, self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO bans(user_id,reason,at) VALUES(?,?,?)",
+                              (user_id, reason, int(time.time())))
+
+    def unban(self, user_id: int) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("DELETE FROM bans WHERE user_id=?", (user_id,))
+
+    def is_banned(self, user_id: int) -> bool:
+        with self.lock:
+            return self.conn.execute("SELECT 1 FROM bans WHERE user_id=?", (user_id,)).fetchone() is not None
+
+    def bans(self):
+        with self.lock:
+            return self.conn.execute("SELECT user_id, reason, at FROM bans ORDER BY at DESC LIMIT 20").fetchall()
+
+    def text(self, key: str, default: str = "") -> str:
+        with self.lock:
+            row = self.conn.execute("SELECT value FROM texts WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_text(self, key: str, value: str) -> None:
+        with self.lock, self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO texts(key,value) VALUES(?,?)", (key, value))
+
+    def counts(self) -> dict:
+        start = int(time.mktime(date.today().timetuple()))
+        with self.lock:
+            users = self.conn.execute("SELECT COUNT(*) c FROM users").fetchone()["c"]
+            imgs = self.conn.execute("SELECT COUNT(*) c FROM generations WHERE kind='image'").fetchone()["c"]
+            logos = self.conn.execute("SELECT COUNT(*) c FROM generations WHERE kind='logo'").fetchone()["c"]
+            today = self.conn.execute("SELECT COUNT(*) c FROM generations WHERE created_at>=?", (start,)).fetchone()["c"]
+            total = self.conn.execute("SELECT COUNT(*) c FROM generations").fetchone()["c"]
+            banned = self.conn.execute("SELECT COUNT(*) c FROM bans").fetchone()["c"]
+        return {"users": users, "images": imgs, "logos": logos, "today": today,
+                "total": total, "banned": banned}
+
+    def recent_generations(self, limit: int = 10):
+        with self.lock:
+            return self.conn.execute(
+                "SELECT g.*, u.username FROM generations g LEFT JOIN users u ON u.user_id=g.user_id "
+                "ORDER BY g.id DESC LIMIT ?", (limit,)).fetchall()
+
+    def recent_users(self, limit: int = 10):
+        with self.lock:
+            return self.conn.execute(
+                "SELECT user_id, username, lang, welcomed FROM users ORDER BY created_at DESC LIMIT ?",
+                (limit,)).fetchall()

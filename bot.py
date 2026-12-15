@@ -21,6 +21,7 @@ from app.i18n import detect_lang, t
 from app.images import SIZES, STYLES, as_file, build_prompt_url, fetch_image
 from app.logo import COLORS, make_logo
 from app.textutil import entity_text, escape_html
+from app.panel import Panel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("image-logo-bot")
@@ -52,12 +53,19 @@ class Bot:
         self.cfg = config
         self.db = db or DB(config.db_path)
         self.bot = telebot.TeleBot(config.bot_token, parse_mode="HTML")
+        self.ui = Panel(self)
         self._register()
 
     # -- helpers ---------------------------------------------------------
     def lang_of(self, user) -> str:
         stored = self.db.user_lang(user.id)
         return stored or detect_lang(getattr(user, "language_code", None))
+
+    def _t(self, key: str, lang: str) -> str:
+        return self.db.text(key) or t(key, lang)
+
+    def _label(self, key: str, lang: str) -> str:
+        return self.db.text("label:" + key) or t(key, lang)
 
     def is_owner(self, user_id: int) -> bool:
         return user_id == self.cfg.owner_id
@@ -76,12 +84,12 @@ class Bot:
 
     def main_menu_markup(self, user_id: int, lang: str):
         kb = types.InlineKeyboardMarkup()
-        kb.row(btn(t("make_image", lang), "menu:image", "success"),
-               btn(t("make_logo", lang), "menu:logo", "primary"))
+        kb.row(btn(self._label("make_image", lang), "menu:image", "success"),
+               btn(self._label("make_logo", lang), "menu:logo", "primary"))
         kb.row(btn(t("saved", lang), "list:saved", "primary"),
                btn(t("favorites", lang), "list:favorite", "danger"),
                btn(t("recent", lang), "list:recent", "primary"))
-        kb.row(btn(t("emojis", lang), "emoji:home", "success"),
+        kb.row(btn(self._label("emojis", lang), "emoji:home", "success"),
                btn(t("settings", lang), "menu:settings", "primary"))
         if self.is_owner(user_id):
             kb.row(btn(t("owner_panel", lang), "admin:home", "danger"))
@@ -89,7 +97,7 @@ class Bot:
 
     def show_main_menu(self, chat_id: int, user):
         lang = self.lang_of(user)
-        self.panel(chat_id, t("main_menu", lang), self.main_menu_markup(user.id, lang))
+        self.panel(chat_id, self._t("main_menu", lang), self.main_menu_markup(user.id, lang))
 
     def home_row(self, lang: str):
         return [btn(t("home", lang), "menu:home", "success")]
@@ -111,7 +119,7 @@ class Bot:
                 if not self.is_owner(message.from_user.id):
                     self.bot.reply_to(message, t("owner_only", self.lang_of(message.from_user)))
                     return
-                self.show_admin(message.chat.id, message.from_user)
+                self.ui.show(message.chat.id, message.from_user)
             except Exception:
                 self._error(message.chat.id)
 
@@ -126,6 +134,13 @@ class Bot:
                     bot.answer_callback_query(call.id)
                 except Exception:
                     pass
+
+        @bot.message_handler(content_types=["photo"])
+        def on_photo(message):
+            try:
+                self.handle_photo(message)
+            except Exception:
+                self._error(message.chat.id)
 
         @bot.message_handler(content_types=["text"])
         def on_text(message):
@@ -156,8 +171,16 @@ class Bot:
         lang = self.lang_of(user)
         self.db.set_welcomed(user.id)
         # One line, then the menu: no channel gate, no extra text.
-        self.panel(message.chat.id, t("welcome", lang),
-                   self.main_menu_markup(user.id, lang), edit=False)
+        photo = self.db.text("welcome_photo")
+        if photo:
+            msg = self.bot.send_photo(message.chat.id, photo,
+                                      caption=self._t("welcome", lang),
+                                      reply_markup=self.main_menu_markup(user.id, lang),
+                                      parse_mode="HTML")
+            PANEL[message.chat.id] = msg.message_id
+        else:
+            self.panel(message.chat.id, self._t("welcome", lang),
+                       self.main_menu_markup(user.id, lang), edit=False)
 
     # -- callbacks -----------------------------------------------------------
     def handle_callback(self, call):
@@ -172,6 +195,12 @@ class Bot:
             self.db.set_welcomed(user.id)  # bypass saved locally; no membership check
             self.show_main_menu(chat_id, user)
             return
+        if data.startswith("p:"):
+            if not self.is_owner(user.id):
+                self.bot.answer_callback_query(call.id, t("owner_only", lang), show_alert=True)
+                return
+            self.ui.handle(call, data, lang)
+            return
         if data.startswith("admin:") or data.startswith("broadcast:"):
             if not self.is_owner(user.id):
                 self.bot.answer_callback_query(call.id, t("owner_only", lang), show_alert=True)
@@ -184,11 +213,11 @@ class Bot:
         elif data == "menu:image":
             STATE[user.id] = {"step": "image_prompt"}
             kb = types.InlineKeyboardMarkup(); kb.row(*self.home_row(lang))
-            self.panel(chat_id, t("ask_prompt", lang), kb)
+            self.panel(chat_id, self._t("ask_prompt", lang), kb)
         elif data == "menu:logo":
             STATE[user.id] = {"step": "logo_name"}
             kb = types.InlineKeyboardMarkup(); kb.row(*self.home_row(lang))
-            self.panel(chat_id, t("ask_logo_name", lang), kb)
+            self.panel(chat_id, self._t("ask_logo_name", lang), kb)
         elif data == "menu:settings":
             kb = types.InlineKeyboardMarkup()
             kb.row(btn(t("lang_toggle", lang), "settings:lang", "primary"))
@@ -248,6 +277,9 @@ class Bot:
         self.db.ensure_user(user.id, getattr(user, "username", None),
                             detect_lang(getattr(user, "language_code", None)))
         lang = self.lang_of(user)
+        if self.db.is_banned(user.id) and not self.is_owner(user.id):
+            self.bot.send_message(chat_id, "⛔ أنت محظور من استخدام البوت.")
+            return
         text = (message.text or "").strip()
 
         # custom emoji entities in user text -> save as {100+} codes
@@ -269,6 +301,12 @@ class Bot:
             kb.row(btn("📢 تأكيد الإرسال للكل", "broadcast:confirm", "danger"),
                    btn("❌ إلغاء", "admin:home", "primary"))
             self.panel(chat_id, f"معاينة:\n{escape_html(text)}", kb)
+            return
+        if isinstance(step, str) and step.startswith("set_text:") and self.is_owner(user.id):
+            key = step.split(":", 1)[1]
+            self.db.set_text(key, text[:1000])
+            STATE.pop(user.id, None)
+            self.ui.show(chat_id, user, "✅ حُفظ النص.")
             return
         if step == "reset_user" and self.is_owner(user.id):
             if text.isdigit():
@@ -306,13 +344,24 @@ class Bot:
             except Exception:
                 pass
 
+    def handle_photo(self, message):
+        user = message.from_user
+        if not self.is_owner(user.id):
+            return
+        if STATE.get(user.id, {}).get("step") == "set_welcome_photo":
+            file_id = message.photo[-1].file_id
+            self.db.set_text("welcome_photo", file_id)
+            STATE.pop(user.id, None)
+            self.ui.show(message.chat.id, user, "✅ حُفظت صورة الترحيب.")
+
     # -- generation --------------------------------------------------------------
     def _check_limit(self, chat_id, user, lang) -> bool:
         if self.db.paused() and not self.is_owner(user.id):
-            self.panel(chat_id, t("paused", lang), self.main_menu_markup(user.id, lang))
+            self.panel(chat_id, self._t("paused", lang), self.main_menu_markup(user.id, lang))
             return False
-        if not self.is_owner(user.id) and self.db.today_count(user.id) >= self.cfg.daily_limit:
-            self.panel(chat_id, t("daily_limit", lang), self.main_menu_markup(user.id, lang))
+        bonus = int(self.db.get_setting(f"bonus:{user.id}", "0") or 0)
+        if not self.is_owner(user.id) and self.db.today_count(user.id) >= self.cfg.daily_limit + bonus:
+            self.panel(chat_id, self._t("daily_limit", lang), self.main_menu_markup(user.id, lang))
             return False
         return True
 
@@ -340,6 +389,7 @@ class Bot:
             self.panel(chat_id, t("gen_failed", lang), kb)
             return
         gen_id = self.db.add_generation(user.id, "image", prompt, style, size, url=url)
+        self.db.add_point(user.id, 1)
         caption = f"🎨 {escape_html(prompt[:200])}"
         msg = self.bot.send_photo(chat_id, as_file(data), caption=caption,
                                   reply_markup=self._result_markup(gen_id, lang), parse_mode="HTML")
@@ -354,6 +404,7 @@ class Bot:
         self.panel(chat_id, t("generating", lang))
         data = make_logo(name, slogan, color)
         gen_id = self.db.add_generation(user.id, "logo", name, color, "square")
+        self.db.add_point(user.id, 1)
         msg = self.bot.send_photo(chat_id, as_file(data, "logo.png"),
                                   caption=f"🏷️ {escape_html(name)}",
                                   reply_markup=self._result_markup(gen_id, lang), parse_mode="HTML")
